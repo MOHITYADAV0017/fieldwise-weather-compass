@@ -19,13 +19,13 @@ export function DataCard({
 }: {
   title: string;
   icon?: ReactNode;
-  source?: string;
-  updatedAt?: number;
-  stale?: boolean;
+  source?: string | undefined;
+  updatedAt?: number | undefined;
+  stale?: boolean | undefined;
   loading?: boolean;
-  error?: string | null;
+  error?: string | null | undefined;
   children?: ReactNode;
-  className?: string;
+  className?: string | undefined;
   modelBased?: boolean;
 }) {
   return (

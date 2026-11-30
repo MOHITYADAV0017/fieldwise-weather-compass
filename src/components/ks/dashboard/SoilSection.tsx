@@ -26,11 +26,11 @@ function Gauge({ value, max, label, unit, color }: { value: number; max: number;
 
 const lineColors = ["var(--chart-3)", "var(--chart-1)", "var(--chart-2)", "var(--chart-4)", "var(--chart-5)"];
 
-export function SoilDynamicCard({ data, loading, error }: { data?: Cached<SoilDynamic> | undefined; loading: boolean; error?: string | null }) {
+export function SoilDynamicCard({ data, loading, error, className }: { data?: Cached<SoilDynamic> | undefined; loading: boolean; error?: string | null; className?: string }) {
   const d = data?.data;
   const rows = (d?.series ?? []).map((r) => ({ ...r, label: format(parseISO(String(r["time"])), "HH:mm") }));
   return (
-    <DataCard title="Soil temperature & moisture" icon={<Layers className="size-5 text-primary" aria-hidden />} source={SOIL_DYNAMIC_SOURCE} updatedAt={data?.savedAt} stale={data?.stale} loading={loading} error={error}>
+    <DataCard title="Soil temperature & moisture" icon={<Layers className="size-5 text-primary" aria-hidden />} className={className} source={SOIL_DYNAMIC_SOURCE} updatedAt={data?.savedAt} stale={data?.stale} loading={loading} error={error}>
       {d && (
         <div className="space-y-6">
           <div>
