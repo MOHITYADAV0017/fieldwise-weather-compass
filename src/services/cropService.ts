@@ -1,15 +1,17 @@
 /**
  * Crop recommendation.
- * TODO: replace `recommendCrops` with POST /api/recommend-crop (Python scikit-learn model).
- * Keep the CropInput / CropRecommendation shapes so the UI needs no changes.
+ * Calls the KrishiSense scikit-learn model (RandomForest served by FastAPI on Render).
+ * If the API is unreachable or slow, falls back to the local rule-based scorer
+ * so the UI never breaks.
  */
 export type Season = "Kharif" | "Rabi" | "Zaid";
 
 export interface CropInput {
   ph: number;
-  moisture: number; // volumetric %
+  moisture: number; // volumetric % (used by the fallback scorer only)
   temperature: number; // °C
   rainfall: number; // mm (7-day)
+  humidity?: number; // % (model input; defaults to 65 if missing)
   n?: number;
   p?: number;
   k?: number;
@@ -20,7 +22,84 @@ export interface CropRecommendation {
   crop: string;
   match: number; // 0-100
   reasons: string[];
+  source?: "model" | "fallback";
 }
+
+/* ---------------- ML model API ---------------- */
+
+const CROP_API_URL = "https://krishisense-api.onrender.com";
+const API_TIMEOUT_MS = 45000; // Render free tier can take 30-50s to wake up
+const DEFAULT_HUMIDITY = 65;
+const DEFAULT_NPK = { n: 50, p: 53, k: 48 }; // dataset averages
+
+const DISPLAY_NAMES: Record<string, string> = {
+  kidneybeans: "Kidney beans",
+  pigeonpeas: "Pigeon peas",
+  mothbeans: "Moth beans",
+  mungbean: "Moong (Green gram)",
+  blackgram: "Black gram",
+  muskmelon: "Muskmelon",
+};
+
+function prettyName(raw: string): string {
+  return DISPLAY_NAMES[raw] ?? raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+async function recommendFromModel(input: CropInput): Promise<CropRecommendation[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  try {
+    const usedDefaultNpk = input.n == null || input.p == null || input.k == null;
+    const usedDefaultHumidity = input.humidity == null;
+    // Model was trained on monthly-scale rainfall; app input is 7-day mm.
+    const monthlyRainfall = input.rainfall * (30 / 7);
+
+    const res = await fetch(`${CROP_API_URL}/api/recommend-crop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        N: input.n ?? DEFAULT_NPK.n,
+        P: input.p ?? DEFAULT_NPK.p,
+        K: input.k ?? DEFAULT_NPK.k,
+        temperature: input.temperature,
+        humidity: input.humidity ?? DEFAULT_HUMIDITY,
+        ph: input.ph,
+        rainfall: monthlyRainfall,
+      }),
+    });
+    if (!res.ok) throw new Error(`Crop API returned ${res.status}`);
+
+    const data = (await res.json()) as {
+      recommendations?: { crop: string; match: number }[];
+    };
+    const list = data.recommendations ?? [];
+    if (list.length === 0) throw new Error("Crop API returned no recommendations");
+
+    return list.map((r) => {
+      const name = prettyName(r.crop);
+      const reasons: string[] = [
+        `Model confidence ${r.match.toFixed(0)}%`,
+        `Based on pH ${input.ph.toFixed(1)}, ${input.temperature.toFixed(0)}°C and recent rainfall`,
+      ];
+      const profile = CROPS.find((c) => c.crop.toLowerCase() === name.toLowerCase());
+      if (profile) {
+        reasons.push(
+          profile.seasons.includes(input.season)
+            ? `Suited to ${input.season} season`
+            : `Usually grown in ${profile.seasons.join("/")} season, not ${input.season}`,
+        );
+      }
+      if (usedDefaultNpk) reasons.push("N-P-K: regional average values used");
+      if (usedDefaultHumidity) reasons.push("Humidity: default value used");
+      return { crop: name, match: Math.round(r.match), reasons, source: "model" as const };
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ---------------- Local fallback (rule-based) ---------------- */
 
 interface Profile {
   crop: string;
@@ -52,7 +131,7 @@ function fit(v: number, [lo, hi]: [number, number]) {
   return Math.max(0, 1 - d / span);
 }
 
-export async function recommendCrops(input: CropInput): Promise<CropRecommendation[]> {
+function recommendCropsLocal(input: CropInput): CropRecommendation[] {
   return CROPS.map((c) => {
     const s = {
       ph: fit(input.ph, c.ph),
@@ -68,10 +147,21 @@ export async function recommendCrops(input: CropInput): Promise<CropRecommendati
     if (s.ph === 1) reasons.push(`Soil pH ${input.ph.toFixed(1)} fits well`);
     if (s.moisture === 1) reasons.push(`Soil moisture is adequate`);
     if (reasons.length === 0) reasons.push("Partial match on current conditions");
-    return { crop: c.crop, match: Math.round(score * 100), reasons };
+    return { crop: c.crop, match: Math.round(score * 100), reasons, source: "fallback" as const };
   })
     .sort((a, b) => b.match - a.match)
     .slice(0, 5);
+}
+
+/* ---------------- Public API ---------------- */
+
+export async function recommendCrops(input: CropInput): Promise<CropRecommendation[]> {
+  try {
+    return await recommendFromModel(input);
+  } catch (err) {
+    console.warn("Crop API unavailable, using local fallback:", err);
+    return recommendCropsLocal(input);
+  }
 }
 
 export function currentSeason(date = new Date()): Season {
@@ -79,4 +169,9 @@ export function currentSeason(date = new Date()): Season {
   if (m >= 6 && m <= 10) return "Kharif";
   if (m >= 11 || m <= 3) return "Rabi";
   return "Zaid";
+}
+
+// Wake the free-tier API server as soon as the site opens in a browser.
+if (typeof window !== "undefined") {
+  fetch(`${CROP_API_URL}/`).catch(() => {});
 }
