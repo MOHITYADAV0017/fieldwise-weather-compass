@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,10 @@ import { useAuth } from "@/hooks/useAuth";
 import { fieldErrors, loginSchema } from "@/lib/validation";
 
 export const Route = createFileRoute("/login")({
+  ssr: false,
+  beforeLoad: async () => {
+    if (await authService.getUser()) throw redirect({ to: "/dashboard" });
+  },
   head: () => ({
     meta: [
       { title: "Log in — KrishiSense" },

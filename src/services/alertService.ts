@@ -1,3 +1,4 @@
+import { supabase } from "@/integrations/supabase/client";
 import type { Thresholds } from "@/lib/settingsStore";
 import type { WeatherData } from "./weatherService";
 import type { SoilDynamic } from "./soilService";
@@ -69,4 +70,65 @@ export function generateAlerts(w: WeatherData, soil: SoilDynamic | null, t: Thre
     });
   const rank: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
   return out.sort((a, b) => rank[a.severity] - rank[b.severity] || a.date.localeCompare(b.date));
+}
+
+// ---- Stored alerts (Supabase `alerts` table) ----
+
+export interface StoredAlert {
+  id: string; location_name: string | null; type: string; severity: string;
+  value: number | null; threshold: number | null; message: string | null; is_read: boolean; created_at: string;
+}
+
+const firstNum = (s: string) => { const m = s.match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
+
+/** Message format "YYYY-MM-DD · action"; the date prefix is part of the de-duplication key. */
+export const alertMessage = (a: FarmAlert) => `${a.date} · ${a.action}`;
+export const alertKey = (location: string, type: string, message: string | null) =>
+  `${location}|${type}|${(message ?? "").slice(0, 10)}`;
+
+/** Keep only alerts not already stored for the same location, type and date. */
+export function newAlertsOnly(location: string, alerts: FarmAlert[], existing: Pick<StoredAlert, "location_name" | "type" | "message">[]) {
+  const seen = new Set(existing.map((e) => alertKey(e.location_name ?? "", e.type, e.message)));
+  const out: FarmAlert[] = [];
+  for (const a of alerts) {
+    const k = alertKey(location, a.type, alertMessage(a));
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(a);
+  }
+  return out;
+}
+
+const inFlight = new Set<string>();
+
+export async function saveAlerts(userId: string, location: string, alerts: FarmAlert[]): Promise<number> {
+  const lock = `${userId}|${location}|${alerts.map((a) => a.id).join(",")}`;
+  if (!alerts.length || inFlight.has(lock)) return 0;
+  inFlight.add(lock);
+  try {
+    const { data: existing, error } = await supabase.from("alerts").select("location_name,type,message")
+      .eq("location_name", location).gte("created_at", new Date(Date.now() - 21 * 864e5).toISOString());
+    if (error) return 0;
+    const fresh = newAlertsOnly(location, alerts, existing);
+    if (!fresh.length) return 0;
+    const { error: e2 } = await supabase.from("alerts").insert(fresh.map((a) => ({
+      user_id: userId, location_name: location, type: a.type, severity: a.severity,
+      value: firstNum(a.value), threshold: firstNum(a.threshold), message: alertMessage(a),
+    })));
+    return e2 ? 0 : fresh.length;
+  } finally {
+    inFlight.delete(lock);
+  }
+}
+
+export async function listStoredAlerts(): Promise<StoredAlert[]> {
+  const { data, error } = await supabase.from("alerts").select("*").order("created_at", { ascending: false }).limit(200);
+  if (error) throw new Error("Couldn't load your alerts.");
+  return data;
+}
+
+export async function markAlertsRead(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  const { error } = await supabase.from("alerts").update({ is_read: true }).in("id", ids);
+  if (error) throw new Error("Couldn't update alerts.");
 }

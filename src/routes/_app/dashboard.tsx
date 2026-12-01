@@ -1,12 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MapPin } from "lucide-react";
 import { formatPlace, useActiveLocation } from "@/lib/locationStore";
-import { getThresholds } from "@/lib/settingsStore";
+import { DEFAULT_THRESHOLDS } from "@/lib/settingsStore";
+import { settingsService } from "@/services/settingsService";
 import { getWeather } from "@/services/weatherService";
 import { getSoilComposition, getSoilDynamic } from "@/services/soilService";
 import { currentSeason, recommendCrops } from "@/services/cropService";
-import { generateAlerts } from "@/services/alertService";
+import { generateAlerts, saveAlerts } from "@/services/alertService";
 import { CurrentWeatherCard, ForecastCard, HourlyCharts } from "@/components/ks/dashboard/WeatherSection";
 import { SoilCompositionCard, SoilDynamicCard } from "@/components/ks/dashboard/SoilSection";
 import { AlertsCard, CropCard } from "@/components/ks/dashboard/AdviceCards";
@@ -50,7 +52,15 @@ function Dashboard() {
         season,
       }),
   });
-  const alerts = w ? generateAlerts(w, soilDyn.data?.data ?? null, getThresholds()) : undefined;
+  const settings = useQuery({ queryKey: ["settings", user?.id], queryFn: settingsService.get, enabled: !!user });
+  const thresholds = settings.data?.thresholds ?? DEFAULT_THRESHOLDS;
+  const alerts = w && !settings.isLoading ? generateAlerts(w, soilDyn.data?.data ?? null, thresholds) : undefined;
+  const place = formatPlace(loc);
+  const alertSig = alerts?.map((a) => a.id).join(",");
+  useEffect(() => {
+    if (user && alerts && alerts.length) void saveAlerts(user.id, place, alerts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, place, alertSig]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -62,7 +72,7 @@ function Dashboard() {
       <div className="grid gap-6 lg:grid-cols-3">
         <CurrentWeatherCard data={weather.data} loading={weather.isLoading} error={weather.isError ? errMsg("Weather") : null} />
         <ForecastCard data={weather.data} loading={weather.isLoading} error={weather.isError ? errMsg("Forecast") : null} />
-        <AlertsCard alerts={alerts} loading={weather.isLoading} />
+        <AlertsCard alerts={alerts} loading={weather.isLoading || settings.isLoading} />
       </div>
       <HourlyCharts data={weather.data} loading={weather.isLoading} error={weather.isError ? errMsg("Hourly data") : null} />
 

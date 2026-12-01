@@ -1,0 +1,2 @@
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.saved_locations, public.user_settings, public.alerts TO authenticated;
+GRANT ALL ON public.saved_locations, public.user_settings, public.alerts TO service_role;

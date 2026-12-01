@@ -1,4 +1,4 @@
-import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, redirect, useRouterState } from "@tanstack/react-router";
 import { Bell, LayoutDashboard, LogOut, MapPin, Settings, Sprout, User } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset,
@@ -19,8 +19,8 @@ import { setActiveLocation } from "@/lib/locationStore";
 
 export const Route = createFileRoute("/_app")({
   ssr: false,
-  beforeLoad: () => {
-    if (!authService.getCurrentUser()) throw redirect({ to: "/login" });
+  beforeLoad: async () => {
+    if (!(await authService.getUser())) throw redirect({ to: "/login" });
   },
   component: AppLayout,
 });
@@ -37,7 +37,6 @@ const nav = [
 function AppLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
   const initials = (user?.name ?? "U").split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase();
 
   return (
@@ -85,7 +84,7 @@ function AppLayout() {
                 <DropdownMenuItem asChild className="h-10"><Link to="/profile"><User className="size-4" />Profile</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild className="h-10"><Link to="/settings"><Settings className="size-4" />Settings</Link></DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem className="h-10" onSelect={() => { logout(); navigate({ to: "/login" }); }}>
+                <DropdownMenuItem className="h-10" onSelect={() => { void logout(); }}>
                   <LogOut className="size-4" />Log out
                 </DropdownMenuItem>
               </DropdownMenuContent>
