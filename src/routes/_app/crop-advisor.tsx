@@ -1,5 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Construction } from "lucide-react";
+import { useState } from "react";
+import { Loader2, Sprout } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  recommendCrops,
+  currentSeason,
+  type CropRecommendation,
+  type Season,
+} from "@/services/cropService";
 
 export const Route = createFileRoute("/_app/crop-advisor")({
   head: () => ({
@@ -15,15 +23,146 @@ export const Route = createFileRoute("/_app/crop-advisor")({
   component: Page,
 });
 
-function Page() {
+const SEASONS: Season[] = ["Kharif", "Rabi", "Zaid"];
+
+const inputClass =
+  "h-11 w-full rounded-xl border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50";
+
+function Field({
+  label,
+  hint,
+  value,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  hint?: string;
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+}) {
   return (
-    <div className="mx-auto max-w-3xl">
-      <h1 className="text-2xl font-bold">Crop Advisor</h1>
-      <div className="mt-6 flex flex-col items-center gap-3 rounded-2xl border border-dashed bg-card p-10 text-center">
-        <Construction className="size-10 text-primary" aria-hidden />
-        <p className="font-medium">Coming next</p>
-        <p className="text-sm text-muted-foreground">Enter soil and weather values for ranked crop suggestions.</p>
-      </div>
-    </div>
+    <label className="block text-sm">
+      <span className="font-medium">{label}</span>
+      {hint ? <span className="ml-1 text-xs text-muted-foreground">{hint}</span> : null}
+      <input
+        type="number"
+        inputMode="decimal"
+        step="any"
+        className={`${inputClass} mt-1`}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
   );
 }
+
+function Page() {
+  const [season, setSeason] = useState<Season>(currentSeason());
+  const [useRegional, setUseRegional] = useState(true);
+  const [vals, setVals] = useState({
+    ph: "6.5",
+    temperature: "25",
+    rainfall: "20",
+    humidity: "65",
+    moisture: "25",
+    n: "50",
+    p: "53",
+    k: "48",
+  });
+  const [results, setResults] = useState<CropRecommendation[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const set = (key: keyof typeof vals) => (v: string) => setVals((s) => ({ ...s, [key]: v }));
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
+    const ph = num(vals.ph);
+    const temperature = num(vals.temperature);
+    const rainfall = num(vals.rainfall);
+    const humidity = num(vals.humidity);
+    const moisture = num(vals.moisture);
+
+    if ([ph, temperature, rainfall, humidity, moisture].some((n) => Number.isNaN(n))) {
+      setError("Please fill pH, temperature, rainfall, humidity and moisture.");
+      return;
+    }
+    if (ph < 3 || ph > 10) {
+      setError("Soil pH should be between 3 and 10.");
+      return;
+    }
+    if (humidity < 0 || humidity > 100) {
+      setError("Humidity should be between 0 and 100 %.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await recommendCrops({
+        ph,
+        temperature,
+        rainfall,
+        humidity,
+        moisture,
+        n: useRegional ? undefined : num(vals.n),
+        p: useRegional ? undefined : num(vals.p),
+        k: useRegional ? undefined : num(vals.k),
+        season,
+      });
+      setResults(res);
+    } catch {
+      setError("Could not get recommendations. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const fromModel = results?.[0]?.source === "model";
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <h1 className="flex items-center gap-2 text-2xl font-bold">
+        <Sprout className="size-6 text-primary" aria-hidden />
+        Crop Advisor
+      </h1>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Enter your soil and weather values to get ranked crop suggestions from our ML model.
+      </p>
+
+      <form onSubmit={submit} className="mt-6 space-y-5 rounded-2xl border bg-card p-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Soil pH" hint="(3–10)" value={vals.ph} onChange={set("ph")} />
+          <Field label="Temperature" hint="(°C)" value={vals.temperature} onChange={set("temperature")} />
+          <Field label="Rainfall" hint="(mm, 7-day)" value={vals.rainfall} onChange={set("rainfall")} />
+          <Field label="Humidity" hint="(%)" value={vals.humidity} onChange={set("humidity")} />
+          <Field label="Soil moisture" hint="(% volumetric)" value={vals.moisture} onChange={set("moisture")} />
+          <label className="block text-sm">
+            <span className="font-medium">Season</span>
+            <select
+              className={`${inputClass} mt-1`}
+              value={season}
+              onChange={(e) => setSeason(e.target.value as Season)}
+            >
+              {SEASONS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="rounded-xl bg-muted p-4">
+          <label className="flex cursor-pointer items-center gap-3 text-sm font-medium">
+            <input
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={useRegional}
+              onChange={(e) => setUseRegional(e.target.checked)}
+            />
+            Use regional average N-P-K (I don't know my soil
