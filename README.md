@@ -1,66 +1,80 @@
-# Fieldwise Weather Compass
+# KrishiSense: Weather + Soil Intelligence for Smarter Farming
 
-Build a responsive web app "KrishiSense" (tagline: "Weather + Soil Intelligence for Smarter Farming") using React, TypeScript, Tailwind, shadcn/ui, Recharts and React Query. Style: clean agri-tech, earthy green primary (#2E7D32), sand neutrals, rounded cards, Inter font, dark mode, mobile-first, simple UI with big touch targets for farmers.
+B.Tech (CSE-AI) project, JECRC Jaipur, RTU Kota, 2026-27
 
-PAGES:
+**Live app:** https://fieldwise-weather-compass.vercel.app
+**Crop model API:** https://krishisense-api.onrender.com/docs (backend repo: krishisense-api)
 
-1. Landing: hero with location search, 6 feature cards (Live Weather, Multi-depth Soil Data, Soil Composition, AI Crop Recommendation, Smart Alerts, Offline-safe Cache), how-it-works, footer.
+**Team:** [mohit kumar (Roll no.201)], [Naman goyal (Roll no.207)] ,[neeraj patidar (Roll no.220)]
+**Guide:** [Guide name]
 
-2. Login/Register: email + password validation, error messages, forgot password link. Protected routes redirect to /login. Use mock localStorage auth inside authService.ts so a real backend can replace it later.
+## What it does
 
-3. Dashboard: sidebar (Dashboard, My Locations, Crop Advisor, Alerts, Settings, Profile), top bar with location search (Open-Meteo Geocoding API), dark mode toggle, user menu.
+KrishiSense puts weather, soil conditions and crop advice for any location on one dashboard, so farmers, agriculture students and home gardeners can decide about irrigation, sowing and crop choice.
 
-   - Current weather card + 7-day forecast + hourly temperature and rainfall charts.
+- **Weather:** current conditions, 7-day forecast, hourly temperature and rainfall charts
+- **Soil monitoring:** soil temperature and moisture at multiple depths (0 to 81 cm)
+- **Soil composition:** sand, silt and clay mix with texture class, pH and organic carbon
+- **AI crop recommendation:** top 5 crops ranked by a Random Forest model
+- **Hazard alerts:** frost, drought, heavy rain, heatwave, high wind and disease risk, checked against user-set thresholds
+- **Accounts:** register, login, saved locations, personal settings and alert history
+- **Resilience:** if an API is slow or down, the last cached data is shown instead of an error
 
-   - Soil section: soil temperature and moisture at multiple depths (gauges + line chart); soil composition (sand/silt/clay donut with texture label, pH colour meter, organic carbon).
+## Architecture
 
-   - Crop recommendation card (top 5 with match % bars) and Active Alerts card with severity badges (blue Info, amber Warning, red Critical).
+| Layer | Technology |
+|---|---|
+| Frontend | TanStack Start (React + TypeScript), Tailwind CSS, shadcn/ui, Recharts |
+| Auth and database | Supabase (Auth + PostgreSQL with Row Level Security) |
+| ML service | Python, scikit-learn, FastAPI (hosted on Render) |
+| Weather and soil data | Open-Meteo API, ISRIC SoilGrids API |
+| Hosting | Vercel (frontend, auto-deploy from GitHub) |
 
-   - Every data card shows source, "Last updated" time and a "Model-based data" badge. If an API fails, show cached data with an amber "Showing cached data" banner, not an error screen. Add skeleton loaders.
+```
+Browser (React app on Vercel)
+   |-- Open-Meteo API ........ weather, soil temperature, soil moisture
+   |-- SoilGrids API ......... sand, silt, clay, pH, organic carbon
+   |-- Supabase .............. login, saved locations, settings, alerts (RLS)
+   '-- FastAPI + scikit-learn  POST /api/recommend-crop (Random Forest)
+```
 
-4. My Locations: grid of saved locations with mini weather, set default, delete, add via search.
+## Machine learning model
 
-5. Crop Advisor: form for pH, moisture, temperature, rainfall, N, P, K (toggle "Use regional average" since farmers rarely know NPK) and season (Kharif/Rabi/Zaid). Autofill from live location data. Output: ranked crops with confidence and "why this crop", plus an advisory disclaimer. Use cropService.ts with a mock function, marked for later replacement by POST /api/recommend-crop (Python scikit-learn).
+- **Dataset:** Kaggle "Crop Recommendation Dataset" (2,200 rows, 22 crops, 7 features: N, P, K, temperature, humidity, pH, rainfall)
+- **Model:** Random Forest (100 trees, max depth 12), 80/20 stratified split
+- **Results:** test accuracy 99.55%, 5-fold cross-validation accuracy 99.45%
+- **Note:** this dataset is clean and partly synthetic, so these numbers are a benchmark and not a field-performance claim
 
-6. Alerts: history table with filters (type, severity, date), mark as read, detail drawer. Types: Frost, Drought, Heavy Rainfall, Heatwave, High Wind, Disease Risk. Show triggered value vs threshold and recommended action.
+## Data sources
 
-7. Settings: threshold sliders per hazard (defaults: frost <2°C, heatwave >42°C, wind >40 km/h, rain >50 mm/day), notification toggles (email/SMS/push), units, refresh interval, English/Hindi language selector (i18n-ready).
+- Open-Meteo: https://open-meteo.com (weather, soil temperature and moisture, model-based)
+- ISRIC SoilGrids: https://soilgrids.org (soil composition, satellite and model based)
 
-8. Profile: name, email, change password, delete account.
+All soil values are **model based, not measured by physical field sensors**. The app says so on every data card.
 
-DATA:
+## Known limitations
 
-- Open-Meteo forecast API (no key): temperature, humidity, precipitation, wind, uv_index, daily forecast, soil_temperature_0cm/6cm/18cm/54cm, soil_moisture at 0-1, 1-3, 3-9, 9-27, 27-81cm.
+- The model has 22 crops. Common Indian crops such as wheat, mustard and sugarcane are not in the dataset.
+- N, P and K cannot be sensed, so the app uses regional averages unless the user enters them. This lowers model confidence.
+- Humidity defaults to 65% if not given. Season and soil moisture are not model inputs, so season is shown only as a note.
+- The app sends 7-day rainfall to the model scaled to a monthly figure (x 30/7), which is an approximation.
+- SoilGrids hides built-up pixels (for example inside Jaipur city). The app then uses the nearest available point, or a clearly labelled regional estimate for north-west India.
+- Alerts are generated when the dashboard loads, not by a background scheduler. Email, SMS and push toggles store preferences only; messages are not sent yet.
+- Account deletion is not implemented.
+- The free-tier ML server sleeps when idle, so the first crop request can take up to about 50 seconds.
 
-- SoilGrids (rest.isric.org/soilgrids/v2.0/properties/query): sand, silt, clay, phh2o, soc at 0-5cm. Handle slowness and failures gracefully.
+## Future work
 
-- localStorage cache with TTL: weather 30 min, soil dynamic 1 hour, soil composition 30 days. Fall back to stale cache on failure.
+- Scheduled backend alert engine (cron) with real email, SMS and push delivery
+- Region-specific crop dataset (ICAR or state agriculture data) with season as a feature
+- Hardware sensor integration (soil moisture and NPK) through webhooks
+- Full multi-language interface (Hindi and regional languages)
 
-- Separate service files: weatherService, soilService, cropService, alertService, authService. Generate alerts client-side by comparing data with user thresholds.
+## Run locally
 
-QUALITY: accessible (aria labels, keyboard nav, contrast), reusable components, clean folder structure, and an "About / Data Sources & Limitations" modal stating data is model/satellite based, not from field sensors.
-
-Start with the landing page, auth flow and dashboard shell using real Open-Meteo data. I will request the other pages step by step.
-
-This project was built with [Lovable](https://lovable.dev).
-
-**Live app**: https://fieldwise-weather-compass.lovable.app
-
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/2497c7b2-ef0a-5fcb-bc12-ffdd44f9ef2e).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
+```bash
+npm install
 npm run dev
 ```
+
+Create a `.env` file with your Supabase values: `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
