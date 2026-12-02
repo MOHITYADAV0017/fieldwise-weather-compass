@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Auth: Supabase Auth via src/services/authService.ts; app routes gate in `_app.tsx` beforeLoad (ssr:false) with getUser(); one onAuthStateChange listener in AuthProvider. Why: session lives in browser storage.
+- User data (saved_locations, user_settings, alerts) lives in the user's existing Supabase tables; never recreate them. Why: user owns the schema.
+- Stored alert message format is "YYYY-MM-DD · action"; the date prefix is part of the dedupe key (location, type, date). Why: table has no forecast-date column.
+- Weather, soil, cache and crop services are read-only for other features. Why: user request.

@@ -99,13 +99,18 @@ export function newAlertsOnly(location: string, alerts: FarmAlert[], existing: P
   return out;
 }
 
-const inFlight = new Set<string>();
+let queue: Promise<unknown> = Promise.resolve();
 
-export async function saveAlerts(userId: string, location: string, alerts: FarmAlert[]): Promise<number> {
-  const lock = `${userId}|${location}|${alerts.map((a) => a.id).join(",")}`;
-  if (!alerts.length || inFlight.has(lock)) return 0;
-  inFlight.add(lock);
-  try {
+/** Saves run one after another so two quick renders can't insert the same alert twice. */
+export function saveAlerts(userId: string, location: string, alerts: FarmAlert[]): Promise<number> {
+  const run = queue.then(() => saveAlertsNow(userId, location, alerts));
+  queue = run.catch(() => 0);
+  return run;
+}
+
+async function saveAlertsNow(userId: string, location: string, alerts: FarmAlert[]): Promise<number> {
+  if (!alerts.length) return 0;
+  {
     const { data: existing, error } = await supabase.from("alerts").select("location_name,type,message")
       .eq("location_name", location).gte("created_at", new Date(Date.now() - 21 * 864e5).toISOString());
     if (error) return 0;
@@ -116,8 +121,6 @@ export async function saveAlerts(userId: string, location: string, alerts: FarmA
       value: firstNum(a.value), threshold: firstNum(a.threshold), message: alertMessage(a),
     })));
     return e2 ? 0 : fresh.length;
-  } finally {
-    inFlight.delete(lock);
   }
 }
 

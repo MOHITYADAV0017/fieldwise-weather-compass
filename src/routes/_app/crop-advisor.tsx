@@ -1,6 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
-import { Loader2, Sprout } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, RefreshCw, Sprout } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useActiveLocation } from "@/lib/locationStore";
+import { getWeather } from "@/services/weatherService";
+import { getSoilComposition, getSoilDynamic } from "@/services/soilService";
 import { Button } from "@/components/ui/button";
 import {
   recommendCrops,
@@ -75,6 +79,40 @@ function Page() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const loc = useActiveLocation();
+  const qc = useQueryClient();
+  const [filling, setFilling] = useState(false);
+  const [filledFrom, setFilledFrom] = useState<string | null>(null);
+  const [fillNote, setFillNote] = useState<string | null>(null);
+
+  const autoFill = useCallback(async () => {
+    setFilling(true);
+    setFillNote(null);
+    const key = [loc.latitude, loc.longitude];
+    const [w, sd, sc] = await Promise.allSettled([
+      qc.fetchQuery({ queryKey: ["weather", ...key], queryFn: () => getWeather(loc) }),
+      qc.fetchQuery({ queryKey: ["soilDyn", ...key], queryFn: () => getSoilDynamic(loc) }),
+      qc.fetchQuery({ queryKey: ["soilComp", ...key], queryFn: () => getSoilComposition(loc), staleTime: Infinity }),
+    ]);
+    const next: Partial<Record<"temperature" | "humidity" | "rainfall" | "ph" | "moisture", string>> = {};
+    const fix = (n: number, d = 1) => (Number.isFinite(n) ? String(Math.round(n * 10 ** d) / 10 ** d) : undefined);
+    if (w.status === "fulfilled") {
+      const d = w.value.data;
+      const t = fix(d.current.temperature); if (t) next.temperature = t;
+      const h = fix(d.current.humidity, 0); if (h) next.humidity = h;
+      const r = fix(d.daily.slice(0, 7).reduce((a, x) => a + x.precipitation, 0)); if (r) next.rainfall = r;
+    }
+    if (sc.status === "fulfilled") { const ph = fix(sc.value.data.ph); if (ph) next.ph = ph; }
+    if (sd.status === "fulfilled") { const m = fix((sd.value.data.current.moisture["3_to_9cm"] ?? NaN) * 100); if (m) next.moisture = m; }
+    setVals((s) => ({ ...s, ...next }));
+    const failed = [w, sd, sc].some((r) => r.status === "rejected");
+    if (Object.keys(next).length) setFilledFrom(loc.name);
+    if (failed) setFillNote("Some values couldn't be fetched, so their defaults were kept.");
+    setFilling(false);
+  }, [loc, qc]);
+
+  useEffect(() => { void autoFill(); }, [autoFill]);
+
   const set = (key: keyof typeof vals) => (v: string) => setVals((s) => ({ ...s, [key]: v }));
 
   async function submit(e: React.FormEvent) {
@@ -109,9 +147,7 @@ function Page() {
         rainfall,
         humidity,
         moisture,
-        n: useRegional ? undefined : num(vals.n),
-        p: useRegional ? undefined : num(vals.p),
-        k: useRegional ? undefined : num(vals.k),
+        ...(useRegional ? {} : { n: num(vals.n), p: num(vals.p), k: num(vals.k) }),
         season,
       });
       setResults(res);
@@ -135,6 +171,17 @@ function Page() {
       </p>
 
       <form onSubmit={submit} className="mt-6 space-y-5 rounded-2xl border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" aria-live="polite">
+          <span className="min-w-0">
+            {filling ? (
+              <span className="inline-flex items-center gap-1.5"><Loader2 className="size-3.5 animate-spin" aria-hidden />Fetching values for {loc.name}…</span>
+            ) : filledFrom ? `Auto-filled from ${filledFrom} · Open-Meteo & SoilGrids` : "Using default values"}
+            {fillNote && !filling ? <span className="block text-warning-foreground">{fillNote}</span> : null}
+          </span>
+          <Button type="button" variant="outline" size="sm" className="h-9" onClick={() => void autoFill()} disabled={filling}>
+            <RefreshCw className={`size-4 ${filling ? "animate-spin" : ""}`} aria-hidden />Refresh from location
+          </Button>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Soil pH" hint="(3–10)" value={vals.ph} onChange={set("ph")} />
           <Field label="Temperature" hint="(°C)" value={vals.temperature} onChange={set("temperature")} />
