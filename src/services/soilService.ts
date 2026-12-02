@@ -54,22 +54,90 @@ interface SGLayer {
   depths: { values: { mean: number | null } }[];
 }
 
+async function querySoilGrids(
+  lat: number,
+  lon: number,
+): Promise<Omit<SoilComposition, "texture"> | null> {
+  const props = ["sand", "silt", "clay", "phh2o", "soc"].map((p) => `property=${p}`).join("&");
+  const r = await fetchJson<{ properties: { layers: SGLayer[] } }>(
+    `https://rest.isric.org/soilgrids/v2.0/properties/query?lon=${lon.toFixed(4)}&lat=${lat.toFixed(4)}&${props}&depth=0-5cm&value=mean`,
+    20000,
+  );
+  const read = (n: string): number | null => {
+    const l = r.properties.layers.find((x) => x.name === n);
+    const v = l?.depths[0]?.values.mean;
+    return l && v != null ? v / l.unit_measure.d_factor : null;
+  };
+  const sand = read("sand");
+  const silt = read("silt");
+  const clay = read("clay");
+  const ph = read("phh2o");
+  const soc = read("soc");
+  if (sand == null || silt == null || clay == null || ph == null || soc == null) return null;
+  return { sand: sand / 10, silt: silt / 10, clay: clay / 10, ph, soc };
+}
+
+function ring(loc: GeoLocation, km: number) {
+  const dLat = km / 111;
+  const dLon = km / (111 * Math.cos((loc.latitude * Math.PI) / 180));
+  return [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+  ].map(([a, b]) => ({ lat: loc.latitude + a * dLat, lon: loc.longitude + b * dLon, km }));
+}
+
+/** Rough typical values for north-west India, used only when SoilGrids has no data. */
+function regionalEstimate(loc: GeoLocation): SoilComposition | null {
+  const inNwIndia =
+    loc.latitude >= 24 && loc.latitude <= 32 && loc.longitude >= 68 && loc.longitude <= 79.5;
+  if (!inNwIndia) return null;
+  const sand = 60;
+  const silt = 25;
+  const clay = 15;
+  return {
+    sand,
+    silt,
+    clay,
+    ph: 8.0,
+    soc: 4,
+    texture: `${textureClass(sand, silt, clay)} (regional estimate, not measured)`,
+  };
+}
+
 export async function getSoilComposition(loc: GeoLocation) {
-  return withCache<SoilComposition>(`soilcomp:${coordKey(loc.latitude, loc.longitude)}`, TTL.soilComposition, async () => {
-    const props = ["sand", "silt", "clay", "phh2o", "soc"].map((p) => `property=${p}`).join("&");
-    const r = await fetchJson<{ properties: { layers: SGLayer[] } }>(
-      `https://rest.isric.org/soilgrids/v2.0/properties/query?lon=${loc.longitude}&lat=${loc.latitude}&${props}&depth=0-5cm&value=mean`,
-      20000,
+  try {
+    return await withCache<SoilComposition>(
+      `soilcomp2:${coordKey(loc.latitude, loc.longitude)}`,
+      TTL.soilComposition,
+      async () => {
+        const points = [
+          { lat: loc.latitude, lon: loc.longitude, km: 0 },
+          ...ring(loc, 10),
+          ...ring(loc, 25),
+        ];
+        for (const p of points) {
+          const s = await querySoilGrids(p.lat, p.lon);
+          if (s) {
+            const base = textureClass(s.sand, s.silt, s.clay);
+            const texture = p.km === 0 ? base : `${base} (nearest data ~${p.km} km away)`;
+            return { ...s, texture };
+          }
+        }
+        throw new Error("No SoilGrids data near this location");
+      },
     );
-    const get = (n: string) => {
-      const l = r.properties.layers.find((x) => x.name === n);
-      const v = l?.depths[0]?.values.mean;
-      if (v == null || !l) throw new Error(`No SoilGrids value for ${n}`);
-      return v / l.unit_measure.d_factor;
-    };
-    const sand = get("sand") / 10, silt = get("silt") / 10, clay = get("clay") / 10;
-    return { sand, silt, clay, ph: get("phh2o"), soc: get("soc"), texture: textureClass(sand, silt, clay) };
-  });
+  } catch (err) {
+    const est = regionalEstimate(loc);
+    if (!est) throw err;
+    // Short-lived cache so a later SoilGrids recovery is picked up.
+    return withCache<SoilComposition>(
+      `soilcomp-est:${coordKey(loc.latitude, loc.longitude)}`,
+      TTL.soilDynamic,
+      async () => est,
+    );
+  }
 }
 
 /** USDA soil texture triangle. */
