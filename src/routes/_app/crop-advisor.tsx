@@ -165,4 +165,76 @@ function Page() {
               checked={useRegional}
               onChange={(e) => setUseRegional(e.target.checked)}
             />
-            Use regional average N-P-K (I don't know my soil
+                       Use regional average N-P-K if you do not know your soil nutrients
+          </label>
+          <div className="mt-3 grid gap-4 sm:grid-cols-3">
+            <Field label="Nitrogen (N)" value={vals.n} onChange={set("n")} disabled={useRegional} />
+            <Field label="Phosphorus (P)" value={vals.p} onChange={set("p")} disabled={useRegional} />
+            <Field label="Potassium (K)" value={vals.k} onChange={set("k")} disabled={useRegional} />
+          </div>
+        </div>
+
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+
+        <Button type="submit" className="h-11 w-full" disabled={loading}>
+          {loading ? (
+            <>
+              <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
+              Asking the model... (first request can take up to 50 s)
+            </>
+          ) : (
+            "Get crop recommendations"
+          )}
+        </Button>
+      </form>
+
+      {results ? (
+        <section className="mt-6 rounded-2xl border bg-card p-5" aria-live="polite">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">Recommended crops - {season}</h2>
+            <span className="rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground">
+              {fromModel ? "ML model (Random Forest)" : "Offline fallback (rule-based)"}
+            </span>
+          </div>
+
+          <ol className="mt-4 space-y-4">
+            {results.map((r, i) => (
+              <li key={r.crop} className="rounded-xl border p-4">
+                <div className="flex justify-between text-sm">
+                  <span className="font-semibold">
+                    {i + 1}. {r.crop}
+                  </span>
+                  <span className="font-semibold">{r.match}%</span>
+                </div>
+                <div
+                  className="mt-2 h-2.5 rounded-full bg-muted"
+                  role="progressbar"
+                  aria-valuenow={r.match}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`${r.crop} match ${r.match} percent`}
+                >
+                  <div className="h-full rounded-full bg-primary" style={{ width: `${r.match}%` }} />
+                </div>
+                <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+                  {r.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ol>
+
+          <p className="mt-4 text-xs text-muted-foreground">
+            Advisory only. Recommendations are based on a model trained on a public crop dataset
+            and on regional or entered values. Confirm with your local agriculture officer.
+          </p>
+        </section>
+      ) : null}
+    </div>
+  );
+}
